@@ -61,6 +61,8 @@ A value set via CLI argument overrides the same value set via environment variab
 | `READUR_USERNAME` | No* | Username for login-based authentication |
 | `READUR_PASSWORD` | No* | Password for login-based authentication |
 | `READUR_TRANSPORT` | No | Transport type: `stdio` (default) or `sse` |
+| `READUR_PORT` | No | Port for SSE transport (default: `3000`) |
+| `READUR_HOST` | No | Host/bind address for SSE transport (default: `127.0.0.1`) |
 
 *You must provide either `READUR_TOKEN` or both `READUR_USERNAME` and `READUR_PASSWORD`.
 
@@ -72,6 +74,8 @@ A value set via CLI argument overrides the same value set via environment variab
 --username <username>     Username for login-based authentication
 --password <password>     Password for login-based authentication
 --transport <type>        Transport type: stdio or sse (default: stdio)
+--port <port>             Port for SSE transport (default: 3000)
+--host <host>             Host/bind address for SSE transport (default: 127.0.0.1)
 -h, --help                Show help message
 ```
 
@@ -197,13 +201,28 @@ The config file location depends on your operating system:
 
 ### Other MCP Clients
 
-Any MCP-compatible client can use this server. The server communicates over **stdio** transport by default: the client spawns the process and exchanges JSON-RPC messages over stdin/stdout.
+Any MCP-compatible client can use this server. The server supports two transports:
 
-To integrate with a generic MCP client, configure it to:
+**stdio (default)** -- The client spawns the server process and exchanges JSON-RPC messages over stdin/stdout.
 
 1. Run the command: `node /absolute/path/to/readur-mcp/dist/index.js`
 2. Pass configuration via environment variables (`READUR_URL`, `READUR_TOKEN`, etc.) or CLI arguments (`--url`, `--token`, etc.)
 3. Connect using the stdio transport
+
+**SSE** -- The server runs as an HTTP server exposing SSE (Server-Sent Events) endpoints. Clients connect over HTTP instead of spawning a subprocess.
+
+1. Start the server with `--transport sse`:
+   ```bash
+   node /absolute/path/to/readur-mcp/dist/index.js \
+     --url https://readur.example.com \
+     --token your-jwt-token \
+     --transport sse \
+     --port 3000
+   ```
+2. The server exposes two endpoints:
+   - `GET /sse` -- Establishes the SSE stream (returns the message endpoint URL with a session ID)
+   - `POST /messages?sessionId=...` -- Receives JSON-RPC messages from the client
+3. Point your MCP client at `http://<host>:<port>/sse` using the SSE transport type
 
 ### MCP Inspector (Development and Testing)
 
@@ -305,7 +324,7 @@ readur-mcp/
 
 **Tools not appearing in Claude Code** -- Run `claude mcp list` to confirm the server is registered. If the server is listed but tools are missing, check the server logs for startup errors. Ensure the `dist/` directory exists by running `npm run build`.
 
-**SSE transport warning** -- SSE transport is not yet implemented. The server falls back to stdio transport when `sse` is configured. Use the default `stdio` transport.
+**SSE server won't start** -- Ensure the configured port is not already in use. Check `--port` / `READUR_PORT` (default 3000). If binding to `0.0.0.0`, be aware this exposes the server on all network interfaces.
 
 ## License
 

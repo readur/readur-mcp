@@ -1,38 +1,27 @@
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { SSEServerTransport } from '@modelcontextprotocol/sdk/server/sse.js';
 import {
   CallToolRequestSchema,
   ListToolsRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js';
+import express from 'express';
 
 import { ReadurClient } from './client/readur.js';
 import type { ReadurConfig } from './config.js';
 import { formatError } from './errors/index.js';
 import { allTools, allHandlers, toMcpTools } from './tools/index.js';
 
-/**
- * Create and start the Readur MCP server.
- *
- * Instantiates a ReadurClient from the provided configuration, registers
- * all tool definitions and their handlers with the MCP Server, then
- * connects via the stdio transport.
- */
-export async function createServer(config: ReadurConfig): Promise<void> {
-  const client = new ReadurClient(config);
-
+function buildServer(client: ReadurClient): Server {
   const server = new Server(
     { name: 'readur-mcp', version: '1.0.0' },
     { capabilities: { tools: {} } },
   );
 
-  // Register the ListTools handler -- returns every tool definition
-  // converted to the MCP SDK Tool format.
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
     tools: toMcpTools(allTools),
   }));
 
-  // Register the CallTool handler -- dispatches to the correct handler
-  // based on the tool name and returns the result or a formatted error.
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
     const { name, arguments: args } = request.params;
 
@@ -51,13 +40,72 @@ export async function createServer(config: ReadurConfig): Promise<void> {
     }
   });
 
-  // Transport selection -- only stdio is supported at this time.
-  if (config.transport === 'sse') {
-    console.error(
-      'Warning: SSE transport is not yet supported. Falling back to stdio transport.',
-    );
-  }
+  return server;
+}
 
+async function startStdio(client: ReadurClient): Promise<void> {
+  const server = buildServer(client);
   const transport = new StdioServerTransport();
   await server.connect(transport);
+}
+
+async function startSse(client: ReadurClient, config: ReadurConfig): Promise<void> {
+  const { port, host } = config;
+  const app = express();
+  app.use(express.json());
+
+  const transports = new Map<string, SSEServerTransport>();
+
+  app.get('/sse', async (_req, res) => {
+    const transport = new SSEServerTransport('/messages', res);
+    const sessionId = transport.sessionId;
+    transports.set(sessionId, transport);
+
+    transport.onclose = () => {
+      transports.delete(sessionId);
+    };
+
+    const server = buildServer(client);
+    await server.connect(transport);
+  });
+
+  app.post('/messages', async (req, res) => {
+    const sessionId = req.query.sessionId as string | undefined;
+    if (!sessionId) {
+      res.status(400).send('Missing sessionId parameter');
+      return;
+    }
+
+    const transport = transports.get(sessionId);
+    if (!transport) {
+      res.status(404).send('Session not found');
+      return;
+    }
+
+    await transport.handlePostMessage(req, res, req.body);
+  });
+
+  app.listen(port, host, () => {
+    console.error(`Readur MCP SSE server listening on http://${host}:${port}`);
+    console.error(`  SSE endpoint: GET  http://${host}:${port}/sse`);
+    console.error(`  Messages:     POST http://${host}:${port}/messages`);
+  });
+
+  process.on('SIGINT', async () => {
+    for (const [sessionId, transport] of transports) {
+      await transport.close();
+      transports.delete(sessionId);
+    }
+    process.exit(0);
+  });
+}
+
+export async function createServer(config: ReadurConfig): Promise<void> {
+  const client = new ReadurClient(config);
+
+  if (config.transport === 'sse') {
+    await startSse(client, config);
+  } else {
+    await startStdio(client);
+  }
 }

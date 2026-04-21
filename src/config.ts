@@ -11,6 +11,8 @@ export interface ReadurConfig {
   username?: string;
   password?: string;
   transport: 'stdio' | 'sse';
+  port: number;
+  host: string;
 }
 
 /**
@@ -22,6 +24,8 @@ interface ConfigFile {
   username?: string;
   password?: string;
   transport?: 'stdio' | 'sse';
+  port?: number;
+  host?: string;
 }
 
 /**
@@ -33,6 +37,8 @@ interface CliArgs {
   username?: string;
   password?: string;
   transport?: string;
+  port?: string;
+  host?: string;
   help?: boolean;
 }
 
@@ -88,6 +94,22 @@ function parseCliArgs(args: string[]): CliArgs {
         result.transport = nextArg;
         i++;
         break;
+      case '--port':
+        if (!nextArg || nextArg.startsWith('--')) {
+          console.error('Error: --port requires a value.');
+          process.exit(1);
+        }
+        result.port = nextArg;
+        i++;
+        break;
+      case '--host':
+        if (!nextArg || nextArg.startsWith('--')) {
+          console.error('Error: --host requires a value.');
+          process.exit(1);
+        }
+        result.host = nextArg;
+        i++;
+        break;
       case '--help':
       case '-h':
         result.help = true;
@@ -137,6 +159,8 @@ Options:
   --username <username>     Username for login-based authentication
   --password <password>     Password for login-based authentication
   --transport <type>        Transport type: stdio or sse (default: stdio)
+  --port <port>             Port for SSE transport (default: 3000)
+  --host <host>             Host for SSE transport (default: 127.0.0.1)
   -h, --help                Show this help message
 
 Environment Variables:
@@ -145,6 +169,8 @@ Environment Variables:
   READUR_USERNAME           Username for login
   READUR_PASSWORD           Password for login
   READUR_TRANSPORT          Transport type: stdio or sse
+  READUR_PORT               Port for SSE transport
+  READUR_HOST               Host for SSE transport
 
 Configuration File:
   Reads from ~/.config/readur-mcp/config.json
@@ -153,7 +179,9 @@ Configuration File:
   {
     "url": "http://localhost:3000",
     "token": "your-jwt-token",
-    "transport": "stdio"
+    "transport": "stdio",
+    "port": 3000,
+    "host": "127.0.0.1"
   }
 
 Priority (highest to lowest):
@@ -237,9 +265,21 @@ export function loadConfig(args: string[] = process.argv.slice(2)): ReadurConfig
   }
   const transport: 'stdio' | 'sse' = transportValue === 'sse' ? 'sse' : 'stdio';
 
+  // Resolve port and host (only relevant for SSE transport)
+  const portValue = cli.port ?? process.env.READUR_PORT ?? file.port?.toString();
+  const port = portValue ? parseInt(portValue, 10) : 3000;
+  if (isNaN(port) || port < 0 || port > 65535) {
+    console.error(`Error: Invalid port "${portValue}". Must be a number between 0 and 65535.`);
+    process.exit(1);
+  }
+
+  const host = cli.host ?? process.env.READUR_HOST ?? file.host ?? '127.0.0.1';
+
   const config: ReadurConfig = {
     url: normalizedUrl,
     transport,
+    port,
+    host,
   };
 
   if (hasToken) {
